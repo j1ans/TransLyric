@@ -6,6 +6,8 @@ TransLyric 是用于 Apple Music 的歌词翻译插件。插件直接查询网�
 
 支持的系统版本为 **iOS 13.0 至 17.3.1**。请选用与设备越狱环境对应的构建。
 
+在 Sileo 或 Zebra 中添加 [rick's repo](https://repo.xpwn.cn/) 以安装或更新 TransLyric。提交推送到 `main` 后，GitHub Actions 会构建并更新 RootHide 和 rootless 软件包。
+
 ## 设置
 
 前往 **设置 → TransLyric → 翻译来源顺序**，拖动「网易云音乐」和「QQ 音乐」调整匹配度相同时的来源优先顺序。译文显示在原文下方。重新打开 Apple Music 歌词后即可应用设置。

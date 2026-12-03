@@ -1,0 +1,100 @@
+name: Build and publish APT packages
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build RootHide and rootless packages
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      THEOS_COMMIT: 958fea4f779943505b15b93c88bb4db8d97b346d
+      SDKS_COMMIT: 0222fd5413cf4b9af096f37b4621afa2688572f7
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install the build toolchain
+        run: |
+          brew install ldid dpkg
+          theos="$RUNNER_TEMP/theos"
+          git init --quiet "$theos"
+          git -C "$theos" fetch --depth=1 https://github.com/roothide/theos.git "$THEOS_COMMIT"
+          git -C "$theos" checkout --detach FETCH_HEAD
+          git -C "$theos" submodule update --init --recursive --depth=1
+
+          sdks="$RUNNER_TEMP/theos-sdks"
+          git init --quiet "$sdks"
+          git -C "$sdks" sparse-checkout set iPhoneOS16.5.sdk
+          git -C "$sdks" remote add origin https://github.com/theos/sdks.git
+          git -C "$sdks" fetch --depth=1 --filter=blob:none origin "$SDKS_COMMIT"
+          git -C "$sdks" checkout --detach FETCH_HEAD
+          mkdir -p "$theos/sdks"
+          ln -s "$sdks/iPhoneOS16.5.sdk" "$theos/sdks/iPhoneOS16.5.sdk"
+          printf 'THEOS=%s\n' "$theos" >> "$GITHUB_ENV"
+
+      - name: Run lyric alignment tests
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          xcrun --sdk macosx clang -fobjc-arc -isystem "$sdk/usr/include/libxml2" \
+            -lxml2 -framework Foundation TLLyrics.m Tests/LyricAlignmentTests.m \
+            -o "$RUNNER_TEMP/lyric-tests"
+          "$RUNNER_TEMP/lyric-tests"
+
+      - name: Build both Debian packages
+        run: |
+          base_version=$(sed -n 's/^Version: //p' control)
+          test -n "$base_version"
+          version="$base_version+git.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          for scheme in rootless roothide; do
+            make clean THEOS_PACKAGE_SCHEME="$scheme"
+            make package THEOS_PACKAGE_SCHEME="$scheme" FINALPACKAGE=1 PACKAGE_VERSION="$version"
+          done
+          for arch in iphoneos-arm64 iphoneos-arm64e; do
+            package="packages/com.akeboshi.translyrics_${version}_$arch.deb"
+            test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
+            test "$(dpkg-deb -f "$package" Version)" = "$version"
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: translyric-debs
+          path: packages/*.deb
+          if-no-files-found: error
+
+  publish:
+    name: Publish to rick's repo
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: translyric-debs
+          path: packages
+
+      - name: Upload packages and refresh APT indexes
+        env:
+          APT_DEPLOY_KEY: ${{ secrets.APT_DEPLOY_KEY }}
+          APT_KNOWN_HOSTS: ${{ secrets.APT_KNOWN_HOSTS }}
+        run: |
+          set -o pipefail
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -r "$ssh_dir"' EXIT
+          printf '%s\n' "$APT_DEPLOY_KEY" > "$ssh_dir/deploy_key"
+          printf '%s\n' "$APT_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          (
+            cd packages
+            tar --format=ustar -cf - -- com.akeboshi.translyrics_*.deb
+          ) | ssh -T -i "$ssh_dir/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            translyric-deploy@repo.xpwn.cn
