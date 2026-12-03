@@ -16,6 +16,16 @@ NSString *TLNormalize(NSString *text) {
         componentsJoinedByString:@""] ?: @"";
 }
 
+NSArray *TLLyricLineKey(double time, NSString *text) {
+    return @[@(llround(time * 1000)), TLNormalize(text)];
+}
+
+@implementation TLBackingCaption
+@end
+
+@implementation TLLyricRender
+@end
+
 @interface TLLine : NSObject
 @property (nonatomic) double time;
 @property (nonatomic) double endTime;
@@ -445,6 +455,34 @@ static void TLAddBackingCaption(xmlNodePtr paragraph, xmlNsPtr metadata, NSStrin
     xmlAddChild(caption, xmlNewText(BAD_CAST text.UTF8String));
 }
 
+static void TLAddInlineCaption(xmlNodePtr paragraph, NSString *text, BOOL translationFirst) {
+    NSString *lineText = translationFirst ? [text stringByAppendingString:@"\u2028"]
+                                           : [@"\u2028" stringByAppendingString:text];
+    xmlNodePtr caption = xmlNewText(BAD_CAST lineText.UTF8String);
+    if (translationFirst && paragraph->children) {
+        xmlAddPrevSibling(paragraph->children, caption);
+    } else {
+        xmlAddChild(paragraph, caption);
+    }
+}
+
+static void TLRemoveInlineTranslation(TLLine *line) {
+    if (!line.inlineTranslation) return;
+    xmlUnlinkNode(line.inlineTranslation);
+    xmlFreeNode(line.inlineTranslation);
+    line.inlineTranslation = NULL;
+}
+
+static NSString *TLSerialize(xmlDocPtr document) {
+    xmlChar *bytes = NULL;
+    int length = 0;
+    xmlDocDumpMemoryEnc(document, &bytes, &length, "UTF-8");
+    NSString *ttml = bytes && length > 0 ? [[NSString alloc] initWithBytes:bytes length:(NSUInteger)length
+                                                                 encoding:NSUTF8StringEncoding] : nil;
+    xmlFree(bytes);
+    return ttml;
+}
+
 static void TLKeepLineHighlight(xmlNodePtr paragraph) {
     // The word renderer expects a primary word. Using the line start for both boundaries
     // keeps a line-timed original as a single highlight instead of inventing a word-by-word sweep.
@@ -483,8 +521,6 @@ static void TLKeepLineHighlight(xmlNodePtr paragraph) {
     xmlNodePtr root = xmlDocGetRootElement(_document);
     if (!TLNodeIs(root, "tt")) return nil;
     _language = TLXMLString(xmlNodeGetLang(root));
-    NSString *baseLanguage = [[_language.lowercaseString componentsSeparatedByString:@"-"] firstObject];
-    if ([baseLanguage isEqualToString:@"zh"] || [baseLanguage isEqualToString:@"yue"]) return nil;
     NSMutableArray *lines = [NSMutableArray array];
     TLCollect(root->children, lines);
     _lines = [lines copy];
@@ -687,22 +723,11 @@ static void TLKeepLineHighlight(xmlNodePtr paragraph) {
         NSString *key = TLNormalize(text);
         if (line.skipTranslation || !key.length || TLSimilar(line.key, key)) return;
         xmlNodePtr paragraph = line.node;
-        if (line.inlineTranslation) {
-            xmlUnlinkNode(line.inlineTranslation);
-            xmlFreeNode(line.inlineTranslation);
-            line.inlineTranslation = NULL;
-        }
+        TLRemoveInlineTranslation(line);
         if (useBacking && metadata) {
             TLAddBackingCaption(paragraph, metadata, text);
         } else {
-            NSString *lineText = translationFirst ? [text stringByAppendingString:@"\u2028"]
-                                                   : [@"\u2028" stringByAppendingString:text];
-            xmlNodePtr caption = xmlNewText(BAD_CAST lineText.UTF8String);
-            if (translationFirst && paragraph->children) {
-                xmlAddPrevSibling(paragraph->children, caption);
-            } else {
-                xmlAddChild(paragraph, caption);
-            }
+            TLAddInlineCaption(paragraph, text, translationFirst);
         }
         added = YES;
     }];
@@ -723,12 +748,52 @@ static void TLKeepLineHighlight(xmlNodePtr paragraph) {
         xmlSetNsProp(root, timingNamespace, BAD_CAST "timing", BAD_CAST "Word");
         for (TLLine *line in self.lines) TLKeepLineHighlight(line.node);
     }
-    xmlChar *bytes = NULL;
-    int length = 0;
-    xmlDocDumpMemoryEnc(_document, &bytes, &length, "UTF-8");
-    NSString *rendered = bytes && length > 0 ? [[NSString alloc] initWithBytes:bytes length:(NSUInteger)length
-                                                                     encoding:NSUTF8StringEncoding] : nil;
-    xmlFree(bytes);
-    return rendered;
+    return TLSerialize(_document);
+}
+
+- (TLLyricRender *)renderLegacy:(NSDictionary<NSNumber *, NSString *> *)translations
+                     background:(BOOL)background translationFirst:(BOOL)translationFirst {
+    BOOL styleTranslation = background && !translationFirst;
+    BOOL changed = NO;
+    NSMutableDictionary *captions = [NSMutableDictionary dictionary];
+    for (TLLine *line in self.lines) {
+        NSString *translation = translations[@(line.index)];
+        NSString *key = TLNormalize(translation);
+        if (line.skipTranslation || !key.length || TLSimilar(line.key, key)) translation = nil;
+
+        // The legacy parser includes x-bg spans in the primary text. Keep them with the caption instead.
+        NSMutableArray<NSString *> *vocals = [NSMutableArray array];
+        for (xmlNodePtr child = line.node->children, next = NULL; child; child = next) {
+            next = child->next;
+            if (!TLNodeIs(child, "span") || !TLBackground(child)) continue;
+            NSString *text = [TLContent(child) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (text.length) [vocals addObject:text];
+            xmlUnlinkNode(child);
+            xmlFreeNode(child);
+            changed = YES;
+        }
+        if (translation) {
+            if (line.inlineTranslation) {
+                TLRemoveInlineTranslation(line);
+                changed = YES;
+            }
+            if (!styleTranslation) {
+                TLAddInlineCaption(line.node, translation, translationFirst);
+                changed = YES;
+            }
+        }
+        if (vocals.count || (styleTranslation && translation)) {
+            TLBackingCaption *caption = [TLBackingCaption new];
+            caption.vocals = vocals.count ? [vocals componentsJoinedByString:@"\n"] : nil;
+            caption.translation = styleTranslation ? translation : nil;
+            captions[TLLyricLineKey(line.time, TLContent(line.node))] = caption;
+        }
+    }
+    if (!changed && !captions.count) return nil;
+    TLLyricRender *render = [TLLyricRender new];
+    render.ttml = changed ? TLSerialize(_document) : nil;
+    if (changed && !render.ttml) return nil;
+    render.backingCaptions = captions;
+    return render;
 }
 @end

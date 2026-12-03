@@ -65,10 +65,40 @@ static void TLTestBackingVocals(void) {
     xmlFreeDoc(doc);
 }
 
+static void TLTestLegacyBackingVocals(void) {
+    NSString *input = TLFixture(@"Line",
+        @"<p begin='5' end='8'><span begin='5' end='6'>Original phrase</span>"
+         "<span ttm:role='x-bg' begin='6' end='7'>First echo</span>"
+         "<span ttm:role='x-bg' begin='7' end='8'>Second echo</span></p>"
+         "<p begin='9' end='12'>Original phrase</p>"
+         "<p begin='12' end='13'>Na-na-na</p>");
+    TLLyricDocument *document = [[TLLyricDocument alloc] initWithTTML:input];
+    TLLyricRender *render = [document renderLegacy:@{@0: @"第一句", @1: @"重复句", @2: @"语气词"}
+                                       background:YES translationFirst:NO];
+    TLBackingCaption *first = render.backingCaptions[TLLyricLineKey(5, @"Original phrase")];
+    TLBackingCaption *repeated = render.backingCaptions[TLLyricLineKey(9, @"Original phrase")];
+    NSCAssert(render.backingCaptions.count == 2, @"A vocalization acquired a caption.");
+    NSCAssert([first.translation isEqualToString:@"第一句"] && [repeated.translation isEqualToString:@"重复句"],
+              @"Repeated lines lost their own translations.");
+    NSCAssert([first.vocals isEqualToString:@"First echo\nSecond echo"], @"The backing vocals were merged with a translation.");
+    NSCAssert(![render.ttml containsString:@"x-bg"] && ![render.ttml containsString:@"第一句"],
+              @"A backing vocal or caption leaked into the main lyric.");
+    NSCAssert([render.ttml containsString:@"timing=\"Line\""] &&
+              [render.ttml containsString:@"begin=\"5\" end=\"6\">Original phrase"],
+              @"The primary lyric lost its timing.");
+
+    document = [[TLLyricDocument alloc] initWithTTML:input];
+    render = [document renderLegacy:@{@0: @"第一句"} background:YES translationFirst:YES];
+    first = render.backingCaptions[TLLyricLineKey(5, @"第一句\u2028Original phrase")];
+    NSCAssert([render.ttml containsString:@"第一句\u2028<span"] && first.vocals.length && !first.translation,
+              @"Translation-first order dropped the backing vocals.");
+}
+
 int main(void) {
     @autoreleasepool {
         TLTestAlignment();
         TLTestBackingVocals();
+        TLTestLegacyBackingVocals();
         puts("Lyric alignment and backing-vocal checks passed.");
     }
     return 0;

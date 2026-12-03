@@ -4,7 +4,7 @@ INSTALL_TARGET_PROCESSES = com.apple.Music
 
 THEOS_PACKAGE_SCHEME ?= roothide
 include $(THEOS)/makefiles/common.mk
-TransLyrics_FRAMEWORKS = AVFoundation MediaPlayer Foundation StoreKit
+TransLyrics_FRAMEWORKS = AVFoundation MediaPlayer Foundation StoreKit UIKit
 TransLyrics_PRIVATE_FRAMEWORKS = MediaServices
 TransLyrics_LIBRARIES = xml2
 TWEAK_NAME = TransLyrics

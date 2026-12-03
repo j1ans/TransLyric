@@ -43,7 +43,7 @@
 			<string>PSListItemsController</string>
 			<key>validTitles</key>
 			<array>
-				<string>"背景人声"(iOS16.2+)</string>
+				<string>背景人声</string>
 				<string>"双行歌词"(iOS13.0+)</string>
 			</array>
 			<key>validValues</key>

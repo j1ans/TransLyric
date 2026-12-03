@@ -426,9 +426,16 @@ static TLProviderMatch *TLFindProvider(TLProvider provider, NSArray<NSDictionary
     return best;
 }
 
-NSString *TLTranslateLyrics(NSString *ttml, NSDictionary *local, NSDictionary *preferences) {
+TLLyricRender *TLTranslateLyrics(NSString *ttml, NSDictionary *local, NSDictionary *preferences,
+                               BOOL legacyBacking) {
     TLLyricDocument *document = [[TLLyricDocument alloc] initWithTTML:ttml];
     if (!document) return nil;
+    BOOL background = ![preferences[@"TransLyricShow"] isEqual:@"line"];
+    BOOL translationFirst = [preferences[@"TransLyricOrder"] isEqual:@"translation"];
+    NSString *language = [document.language.lowercaseString componentsSeparatedByString:@"-"].firstObject;
+    if ([language isEqualToString:@"zh"] || [language isEqualToString:@"yue"]) {
+        return legacyBacking ? [document renderLegacy:@{} background:background translationFirst:translationFirst] : nil;
+    }
     NSDictionary *native = [document nativeTranslations];
 #if TARGET_OS_IOS
     if (@available(iOS 26.0, *)) {
@@ -466,6 +473,20 @@ NSString *TLTranslateLyrics(NSString *ttml, NSDictionary *local, NSDictionary *p
     [document fillRepeatedLinesIn:combined directMatches:direct];
     os_log_debug(OS_LOG_DEFAULT, "TransLyric matched %lu of %lu translatable Apple Music lines",
                  (unsigned long)combined.count, (unsigned long)eligible);
-    return [document render:combined background:![preferences[@"TransLyricShow"] isEqual:@"line"]
-           translationFirst:[preferences[@"TransLyricOrder"] isEqual:@"translation"]];
+    if (legacyBacking) {
+        return [document renderLegacy:combined background:background translationFirst:translationFirst];
+    }
+    BOOL nativeBacking = background;
+#if TARGET_OS_IOS
+    if (@available(iOS 16.2, *)) {
+        nativeBacking = background;
+    } else {
+        nativeBacking = NO;
+    }
+#endif
+    NSString *updated = [document render:combined background:nativeBacking translationFirst:translationFirst];
+    if (!updated) return nil;
+    TLLyricRender *render = [TLLyricRender new];
+    render.ttml = updated;
+    return render;
 }

@@ -2,6 +2,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <StoreKit/StoreKit.h>
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <os/log.h>
@@ -21,13 +22,27 @@
 - (void)setInputStream:(NSInputStream *)stream;
 @end
 
+@interface TLLegacyLyricView : UIControl
+@end
+
+typedef void (^TLLyricsCompletion)(id, NSError *);
+typedef void (^TLRenderCompletion)(TLLyricRender *);
+
 static NSString *const TLPrefDomain = @"com.akeboshi.translyricpref";
 static NSCache<NSString *, NSDictionary *> *TLTrackMetadata;
-static NSCache<NSArray *, NSString *> *TLRenderedLyrics;
+static NSCache<NSArray *, TLLyricRender *> *TLRenderedLyrics;
+static NSMutableDictionary<NSArray *, NSMutableArray<TLRenderCompletion> *> *TLPendingLyrics;
 static NSOperationQueue *TLWorkQueue;
 static char TLOriginalDataKey;
 static NSString *TLDeviceStorefront;
 static int TLRecordingEnabled;
+static Class TLLegacyLyricViewClass;
+static Ivar TLLegacyLine;
+static Ivar TLLegacyLabel;
+static Ivar TLLegacySelectedLabel;
+static char TLLegacyCaptionKey;
+static char TLStyledLabelKey;
+static char TLStylingLabelKey;
 
 static NSDictionary *TLPreferences(void) {
     NSString *path = @"/var/mobile/Library/Preferences/com.akeboshi.translyricpref.plist";
@@ -84,6 +99,173 @@ static NSNumber *TLScalarProperty(id object, NSString *key) {
     }
     return nil;
 }
+
+static TLLyricsCompletion TLUseRender(MSVLyricsTTMLParser *parser, TLLyricRender *render, TLLyricsCompletion completion) {
+    NSData *updated = [render.ttml dataUsingEncoding:NSUTF8StringEncoding];
+    if (updated) parser.inputStream = [NSInputStream inputStreamWithData:updated];
+    if (!render.backingCaptions.count) return completion;
+    return ^(id result, NSError *error) {
+        if (!error) {
+            for (id line in TLObjectProperty(result, @"lyricsLines")) {
+                SEL start = NSSelectorFromString(@"startTime");
+                const char *type = [[line methodSignatureForSelector:start] methodReturnType];
+                if (!type || strcmp(type, @encode(double))) continue;
+                double time = ((double (*)(id, SEL))objc_msgSend)(line, start);
+                if (!isfinite(time) || time < 0) continue;
+                id text = TLObjectProperty(line, @"lyricsText");
+                NSString *primary = TLString(TLObjectProperty(text, @"string")) ?: TLString(text);
+                if (!primary.length) continue;
+                TLBackingCaption *caption = render.backingCaptions[TLLyricLineKey(time, primary)];
+                if (caption) objc_setAssociatedObject(line, &TLLegacyCaptionKey, caption, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+        completion(result, error);
+    };
+}
+
+static void TLPrepareLyrics(NSArray *key, NSString *ttml, NSDictionary *metadata, NSDictionary *preferences,
+                            TLRenderCompletion completion) {
+    TLLyricRender *cached;
+    @synchronized (TLRenderedLyrics) {
+        cached = [TLRenderedLyrics objectForKey:key];
+        if (!cached) {
+            NSMutableArray *pending = TLPendingLyrics[key];
+            if (pending) {
+                [pending addObject:[completion copy]];
+                return;
+            }
+            TLPendingLyrics[key] = [NSMutableArray arrayWithObject:[completion copy]];
+        }
+    }
+    if (cached) {
+        completion(cached);
+        return;
+    }
+    [TLWorkQueue addOperationWithBlock:^{
+        TLLyricRender *render = TLTranslateLyrics(ttml, metadata, preferences, TLLegacyLine != NULL);
+        NSArray<TLRenderCompletion> *callbacks;
+        @synchronized (TLRenderedLyrics) {
+            if (render) [TLRenderedLyrics setObject:render forKey:key];
+            callbacks = TLPendingLyrics[key];
+            [TLPendingLyrics removeObjectForKey:key];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (TLRenderCompletion callback in callbacks) callback(render);
+        });
+    }];
+}
+
+static void TLStyleLegacyLabel(UILabel *label, TLBackingCaption *caption) {
+    if (!label || !caption || objc_getAssociatedObject(label, &TLStylingLabelKey)) return;
+    NSAttributedString *original = label.attributedText;
+    NSString *previous = objc_getAssociatedObject(label, &TLStyledLabelKey);
+    if (!original.length && label.text.length) original = [[NSAttributedString alloc] initWithString:label.text];
+    if (!original.length) return;
+    if ([original.string isEqualToString:previous]) {
+        NSUInteger suffixLength = caption.vocals.length + caption.translation.length +
+            (caption.vocals.length ? 1 : 0) + (caption.translation.length ? 1 : 0);
+        if (suffixLength >= original.length) return;
+        UIFont *mainFont = [original attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?: label.font;
+        UIFont *captionFont = [original attribute:NSFontAttributeName atIndex:original.length - 1 effectiveRange:NULL];
+        CGFloat captionScale = caption.translation.length ? 0.52 : 0.65;
+        if (captionFont.pointSize == ceil(mainFont.pointSize * captionScale)) return;
+        // Changes to UILabel's default style can replace the attributes on every run at once.
+        original = [original attributedSubstringFromRange:NSMakeRange(0, original.length - suffixLength)];
+    }
+    NSDictionary *attributes = [original attributesAtIndex:original.length - 1 effectiveRange:NULL];
+    UIFont *font = attributes[NSFontAttributeName] ?: label.font;
+    UIColor *color = attributes[NSForegroundColorAttributeName] ?: label.textColor;
+    NSMutableParagraphStyle *paragraph = [attributes[NSParagraphStyleAttributeName] mutableCopy] ?: [NSMutableParagraphStyle new];
+    paragraph.alignment = label.textAlignment;
+    paragraph.paragraphSpacingBefore = 4;
+
+    NSMutableAttributedString *styled = [original mutableCopy];
+    if (caption.vocals.length) {
+        UIFont *vocalFont = [font fontWithSize:ceil(font.pointSize * 0.65)];
+        [styled appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[@"\n" stringByAppendingString:caption.vocals]
+            attributes:@{NSFontAttributeName: vocalFont, NSForegroundColorAttributeName: color,
+                         NSParagraphStyleAttributeName: paragraph}]];
+    }
+    if (caption.translation.length) {
+        UIFont *captionFont = [UIFont systemFontOfSize:ceil(font.pointSize * 0.52) weight:UIFontWeightSemibold];
+        [styled appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[@"\n" stringByAppendingString:caption.translation]
+            attributes:@{NSFontAttributeName: captionFont, NSForegroundColorAttributeName: color,
+                         NSParagraphStyleAttributeName: paragraph}]];
+    }
+    objc_setAssociatedObject(label, &TLStylingLabelKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    label.attributedText = styled;
+    objc_setAssociatedObject(label, &TLStyledLabelKey, styled.string, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(label, &TLStylingLabelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static TLBackingCaption *TLLegacyCaptionForRow(UIView *view) {
+    id line = object_getIvar(view, TLLegacyLine);
+    return objc_getAssociatedObject(line, &TLLegacyCaptionKey);
+}
+
+static void TLStyleLegacyRow(TLLegacyLyricView *view) {
+    TLBackingCaption *caption = TLLegacyCaptionForRow(view);
+    if (!caption) return;
+    TLStyleLegacyLabel(object_getIvar(view, TLLegacyLabel), caption);
+    TLStyleLegacyLabel(object_getIvar(view, TLLegacySelectedLabel), caption);
+}
+
+static void TLRefreshLegacyLabel(UILabel *label) {
+    UIView *row = label.superview.superview;
+    if (row.class == TLLegacyLyricViewClass) {
+        TLStyleLegacyLabel(label, TLLegacyCaptionForRow(row));
+    }
+}
+
+%group TLLegacyLyrics
+
+%hook TLLegacyLyricView
+
+- (CGSize)sizeThatFits:(CGSize)size {
+    TLStyleLegacyRow(self);
+    return %orig;
+}
+
+- (void)layoutSubviews {
+    %orig;
+    TLStyleLegacyRow(self);
+}
+
+%end
+
+%hook UILabel
+
+- (void)didMoveToSuperview {
+    %orig;
+    // Music sets up a new selected label before adding it to the row.
+    TLRefreshLegacyLabel(self);
+}
+
+- (void)setText:(NSString *)text {
+    %orig;
+    TLRefreshLegacyLabel(self);
+}
+
+- (void)setAttributedText:(NSAttributedString *)text {
+    %orig;
+    TLRefreshLegacyLabel(self);
+}
+
+- (void)setFont:(UIFont *)font {
+    %orig;
+    TLRefreshLegacyLabel(self);
+}
+
+- (void)setTextColor:(UIColor *)color {
+    %orig;
+    TLRefreshLegacyLabel(self);
+}
+
+%end
+
+%end
 
 static NSNumber *TLCatalogID(id model) {
     id identifiers = TLObjectProperty(model, @"identifiers");
@@ -173,37 +355,20 @@ static NSDictionary *TLNowPlayingMetadata(void) {
     NSDictionary *metadata = [TLTrackMetadata objectForKey:ttml];
     if (!metadata.count) metadata = TLNowPlayingMetadata();
     if (!metadata[@"trackName"] && !metadata[@"trackId"] &&
-        [ttml rangeOfString:@"translation" options:NSCaseInsensitiveSearch].location == NSNotFound) {
+        [ttml rangeOfString:@"translation" options:NSCaseInsensitiveSearch].location == NSNotFound &&
+        !(TLLegacyLine && [ttml containsString:@"x-bg"])) {
         %orig;
         return;
     }
+    // Music can request the same lyrics again while the providers are still responding.
+    // Keep each parser waiting for that lookup so it presents the complete lyric on its first pass.
     NSArray *key = @[ttml, metadata, preferences];
-    NSString *cached = [TLRenderedLyrics objectForKey:key];
-    if (cached) {
-        NSData *updated = [cached dataUsingEncoding:NSUTF8StringEncoding];
-        self.inputStream = [NSInputStream inputStreamWithData:updated];
-        %orig;
-        return;
-    }
-
-    // Music already uses this asynchronous parser. Deliver its normal callback after local matching.
-    if (TLWorkQueue.operationCount >= 4) {
-        %orig;
-        return;
-    }
     MSVLyricsTTMLParser *parser = self;
-    void (^callback)(id, NSError *) = [completion copy];
-    [TLWorkQueue addOperationWithBlock:^{
-        NSString *rendered = TLTranslateLyrics(ttml, metadata, preferences);
-        if (rendered) [TLRenderedLyrics setObject:rendered forKey:key];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            NSData *updated = [rendered dataUsingEncoding:NSUTF8StringEncoding];
-            if (updated && [TLPreferences() isEqualToDictionary:preferences]) {
-                parser.inputStream = [NSInputStream inputStreamWithData:updated];
-            }
-            %orig(callback);
-        });
-    }];
+    TLLyricsCompletion callback = [completion copy];
+    TLPrepareLyrics(key, ttml, metadata, preferences, ^(TLLyricRender *rendered) {
+        TLLyricRender *activeRender = [TLPreferences() isEqualToDictionary:preferences] ? rendered : nil;
+        %orig(TLUseRender(parser, activeRender, callback));
+    });
 }
 
 %end
@@ -225,9 +390,23 @@ static NSDictionary *TLNowPlayingMetadata(void) {
     TLTrackMetadata.countLimit = 24;
     TLRenderedLyrics = [NSCache new];
     TLRenderedLyrics.countLimit = 24;
+    TLPendingLyrics = [NSMutableDictionary dictionary];
     TLWorkQueue = [NSOperationQueue new];
     TLWorkQueue.maxConcurrentOperationCount = 3;
     TLWorkQueue.qualityOfService = NSQualityOfServiceUserInitiated;
+    if (@available(iOS 16.2, *)) {
+        // Music provides a native backing-vocal renderer.
+    } else {
+        Class legacy = NSClassFromString(@"MusicApplication.SyncedLyricsLineView");
+        TLLegacyLabel = class_getInstanceVariable(legacy, "label");
+        TLLegacySelectedLabel = class_getInstanceVariable(legacy, "selectedLabel");
+        if (TLLegacyLabel && TLLegacySelectedLabel) TLLegacyLine = class_getInstanceVariable(legacy, "line");
+        if (TLLegacyLine) {
+            TLLegacyLyricViewClass = legacy;
+            %init(TLLegacyLyrics, TLLegacyLyricView = legacy);
+        }
+    }
+    %init;
     __atomic_store_n(&TLRecordingEnabled, TLFlag(TLPreferences(), @"EnabledRecord", NO), __ATOMIC_RELAXED);
     int token;
     notify_register_dispatch("com.akeboshi.translyricpref.changed", &token, dispatch_get_main_queue(), ^(int unused) {
