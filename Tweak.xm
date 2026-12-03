@@ -58,7 +58,7 @@ static NSDictionary *TLPreferences(void) {
     NSDictionary *domain = [NSUserDefaults.standardUserDefaults persistentDomainForName:TLPrefDomain];
     if (domain.count) return domain;
     NSMutableDictionary *settings = [NSMutableDictionary dictionary];
-    for (NSString *key in @[@"EnabledTweak", @"EnabledRecord", @"TransLyricShow", @"TransLyricOrder", @"TransLyricSource"]) {
+    for (NSString *key in @[@"EnabledTweak", @"EnabledRecord", @"TransLyricSource"]) {
         id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)TLPrefDomain));
         if (value) settings[key] = value;
     }
@@ -386,6 +386,10 @@ static NSDictionary *TLNowPlayingMetadata(void) {
 %end
 
 %ctor {
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    if (![process isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){13, 0, 0}] ||
+        [process isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){17, 3, 2}]) return;
+
     TLTrackMetadata = [NSCache new];
     TLTrackMetadata.countLimit = 24;
     TLRenderedLyrics = [NSCache new];

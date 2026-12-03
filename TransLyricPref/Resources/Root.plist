@@ -10,7 +10,7 @@
 			<key>label</key>
 			<string>TransLyric 设置</string>
 			<key>footerText</key>
-			<string>译文在前时使用双行显示。插件会比较两个来源的原文，匹配度相同时使用此处的优先顺序。</string>
+			<string>插件会比较两个来源的原文，匹配度相同时使用设置的来源优先顺序。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -28,59 +28,7 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>default</key>
-			<string>bg</string>
-			<key>defaults</key>
-			<string>com.akeboshi.translyricpref</string>
-			<key>PostNotification</key>
-			<string>com.akeboshi.translyricpref.changed</string>
-			<key>key</key>
-			<string>TransLyricShow</string>
-			<key>label</key>
-			<string>翻译歌词显示方式</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>validTitles</key>
-			<array>
-				<string>背景人声</string>
-				<string>"双行歌词"(iOS13.0+)</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>bg</string>
-				<string>line</string>
-			</array>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>default</key>
-			<string>original</string>
-			<key>defaults</key>
-			<string>com.akeboshi.translyricpref</string>
-			<key>PostNotification</key>
-			<string>com.akeboshi.translyricpref.changed</string>
-			<key>key</key>
-			<string>TransLyricOrder</string>
-			<key>label</key>
-			<string>歌词顺序</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>validTitles</key>
-			<array>
-				<string>原文在前</string>
-				<string>译文在前</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>original</string>
-				<string>translation</string>
-			</array>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkListCell</string>
+			<string>PSLinkCell</string>
 			<key>default</key>
 			<string>netease</string>
 			<key>defaults</key>
@@ -89,20 +37,12 @@
 			<string>com.akeboshi.translyricpref.changed</string>
 			<key>key</key>
 			<string>TransLyricSource</string>
+			<key>id</key>
+			<string>TransLyricSource</string>
 			<key>label</key>
-			<string>歌词来源优先顺序</string>
+			<string>翻译来源顺序</string>
 			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>validTitles</key>
-			<array>
-				<string>网易云音乐 → QQ 音乐</string>
-				<string>QQ 音乐 → 网易云音乐</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>netease</string>
-				<string>qq</string>
-			</array>
+			<string>lycSourceOrderController</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -130,7 +70,7 @@
 			<key>label</key>
 			<string>更多</string>
 			<key>footerText</key>
-			<string>由Macbook Air 2015 Early - 11-inch 用爱编译而成。</string>
+			<string>由 Macbook Pro 2023 - 14-inch With ChatGPT 用爱编译而成。</string>
 		</dict>
 		<dict>
             <key>cell</key>

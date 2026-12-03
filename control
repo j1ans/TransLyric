@@ -1,10 +1,10 @@
 Package: com.akeboshi.translyrics
 Name: TransLyrics
-Version: 0.9.5
+Version: 0.9.6
 Architecture: iphoneos-arm
 Description: 可以将Apple Music 的歌词翻译成中文
 Maintainer: akeboshi <zengerbaba@gmail.com>
 Author: akeboshi <zengerbaba@gmail.com>
 Section: Tweaks
-Depends: mobilesubstrate (>= 0.9.5000),preferenceloader
+Depends: firmware (>= 13.0), firmware (<< 17.3.2), mobilesubstrate (>= 0.9.5000), preferenceloader
 Icon: ./icon.png

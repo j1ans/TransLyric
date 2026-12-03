@@ -1,4 +1,6 @@
-TARGET ?= iphone:clang:16.5:14.0
+TARGET ?= iphone:clang:16.5
+TARGET_OS_DEPLOYMENT_VERSION ?= 13.0
+TARGET_OS_DEPLOYMENT_VERSION_arm64e ?= 14.0
 THEOS_PACKAGE_SCHEME ?= roothide
 ARCHS = arm64 arm64e
 include $(THEOS)/makefiles/common.mk

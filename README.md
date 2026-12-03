@@ -4,9 +4,11 @@
 
 TransLyric 是用于 Apple Music 的歌词翻译插件。插件直接查询网易云音乐和 QQ 音乐，在设备上将译文匹配到 Apple Music 的歌词时间轴。Apple Music 的 TTML 不会发送给歌词来源。
 
+支持的系统版本为 **iOS 13.0 至 17.3.1**。请选用与设备越狱环境对应的构建。
+
 ## 设置
 
-前往 **设置 → TransLyric**，选择歌词来源顺序、原文与译文的显示顺序，以及背景人声或双行显示方式。背景人声模式将译文作为独立的静态字幕显示，保留原有的背景人声和歌词时间。选择「译文在前」时使用双行显示。重新打开 Apple Music 歌词后即可应用设置。
+前往 **设置 → TransLyric → 翻译来源顺序**，拖动「网易云音乐」和「QQ 音乐」调整匹配度相同时的来源优先顺序。译文显示在原文下方。重新打开 Apple Music 歌词后即可应用设置。
 
 在 iOS 16.2 以前的同步歌词视图中，插件会为背景人声和译文分别添加静态小字行。
 
@@ -17,5 +19,7 @@ TransLyric 是用于 Apple Music 的歌词翻译插件。插件直接查询网�
 ## 构建
 
 需要 Xcode、iPhoneOS 16.5 SDK、Theos 和 `ldid`。默认用 [RootHide Theos](https://github.com/roothide/theos) 打包。Dopamine rootless 设备可通过 `make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1` 打包。
+
+iOS 13 使用 rootful 构建（`THEOS_PACKAGE_SCHEME=`）。iOS 13 的 arm64e 设备还需要使用 [Xcode 11.7 工具链](https://theos.dev/docs/arm64e-deployment) 和对应的 iOS SDK，并将部署目标设为 13.0。
 
 歌词来源接口参考 [163MusicLyrics](https://github.com/jitwxs/163MusicLyrics)。

@@ -1,0 +1,5 @@
+#!/bin/sh
+
+if [ "$1" = configure ]; then
+    killall -TERM Preferences 2>/dev/null || true
+fi
