@@ -98,3 +98,13 @@ jobs:
           ) | ssh -T -i "$ssh_dir/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
             translyric-deploy@repo.xpwn.cn
+
+      - name: Verify the public APT metadata
+        run: |
+          release="$RUNNER_TEMP/Release"
+          index="$RUNNER_TEMP/Packages"
+          curl --fail --silent --show-error --retry 3 --max-time 20 https://repo.xpwn.cn/Release -o "$release"
+          curl --fail --silent --show-error --retry 3 --max-time 20 https://repo.xpwn.cn/Packages -o "$index"
+          grep -Fx 'Components: main' "$release"
+          grep -Fx 'Architecture: iphoneos-arm64' "$index"
+          grep -Fx 'Architecture: iphoneos-arm64e' "$index"

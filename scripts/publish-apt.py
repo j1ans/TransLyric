@@ -65,6 +65,7 @@ def write_indexes(snapshot, pool):
         "Label: rick's repo",
         "Suite: stable",
         "Codename: stable",
+        "Components: main",
         "Architectures: " + " ".join(sorted(ARCHITECTURES)),
         "Description: Rick's packages for iOS",
         "Date: " + format_datetime(datetime.now(timezone.utc), usegmt=True),
