@@ -1,14 +1,21 @@
-TARGET := iphone:clang:16.5:14.0
+TARGET ?= iphone:clang:16.5:14.0
+ARCHS = arm64 arm64e
 INSTALL_TARGET_PROCESSES = com.apple.Music
 
-THEOS_PACKAGE_SCHEME=roothide
+THEOS_PACKAGE_SCHEME ?= roothide
 include $(THEOS)/makefiles/common.mk
-TransLyrics_FRAMEWORKS = UIKit MediaPlayer Foundation
-TransLyrics_PRIVATE_FRAMEWORKS = MediaPlayer
+TransLyrics_FRAMEWORKS = AVFoundation MediaPlayer Foundation StoreKit
+TransLyrics_PRIVATE_FRAMEWORKS = MediaServices
+TransLyrics_LIBRARIES = xml2
 TWEAK_NAME = TransLyrics
 
-TransLyrics_FILES = Tweak.xm
-TransLyrics_CFLAGS = -fobjc-arc
+TransLyrics_FILES = Tweak.xm TLLyrics.m TLProviders.m
+TransLyrics_CFLAGS = -fobjc-arc -isystem $(SYSROOT)/usr/include/libxml2
+ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
+TransLyrics_CFLAGS += -DTL_ROOT_HIDE=1
+else ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
+TransLyrics_CFLAGS += -DTL_ROOTLESS=1
+endif
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 SUBPROJECTS += TransLyricPref

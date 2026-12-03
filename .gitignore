@@ -1,3 +1,11 @@
+# Theos build products
 .theos/
 packages/
+*.deb
+*.dSYM/
+
+# Local device diagnostics
+/Tools/AppleLyricsProbe/
+
+# macOS metadata
 .DS_Store

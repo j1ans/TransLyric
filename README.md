@@ -1,41 +1,19 @@
 # TransLyric
-![Static Badge](https://img.shields.io/badge/build_arch-arm64e-blue)
-
-![Static Badge](https://img.shields.io/badge/for-roothide-blue)
-
-![Static Badge](https://img.shields.io/badge/License-MIT-yellow)
-
-![Static Badge](https://img.shields.io/badge/Verifed_iOS-16.6-green)
 
 ![](icon.png)
 
-一款能翻译Apple Music歌词的越狱插件
+TransLyric 是用于 Apple Music 的歌词翻译插件。插件直接查询网易云音乐和 QQ 音乐，在设备上将译文匹配到 Apple Music 的歌词时间轴。Apple Music 的 TTML 不会发送给歌词来源。
 
-## 适配须知
+## 设置
 
-> [!CAUTION]
->
-> 目前开源的代码是基于roothide开发的，如果需要在rootless设备上运行，请在tweak.xm里将rootjb函数和对roothide头文件的引用去掉
+前往 **设置 → TransLyric**，选择歌词来源顺序、原文与译文的显示顺序，以及背景人声或双行显示方式。背景人声模式将译文作为独立的静态字幕显示，保留原有的背景人声和歌词时间。选择「译文在前」时使用双行显示。重新打开 Apple Music 歌词后即可应用设置。
 
-## 存在的BUG
+插件根据歌词语言查询相应的 Apple Music 商店，以取得较适合搜索的歌名、艺人和专辑。若地区限定版本使用不同的曲目 ID，插件会用艺人目录查找时长相近的版本。如无法按曲名匹配，还会查找专辑中的歌曲。插件比较两个来源的原文匹配度，以匹配度较高的版本为主，补齐可以确认的歌词。原文分行不同的歌曲会按连续语句匹配，单独的语气词和紧邻的回声会跳过。旧版 iOS 若收到 Apple 提供的译文，插件会将它加入显示。
 
-目前歌词适配度不是很好，存在多数英文歌词，少数日韩文歌词无法匹配到译文的现象
+歌词的可用性取决于 Apple Music 曲目版本及歌词来源所收录的译文。
 
-以笔者的Apple Music日区为例:
+## 构建
 
-| 语言    | 歌词匹配正确概率 |
-| ------- | ---------------- |
-| 英文    | 60%              |
-| 日/韩文 | 90%              |
+需要 Xcode、iPhoneOS 16.5 SDK、Theos 和 `ldid`。默认用 [RootHide Theos](https://github.com/roothide/theos) 打包。Dopamine rootless 设备可通过 `make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1` 打包。
 
-> [!IMPORTANT]
->
-> Apple Music区域不同会导致搜索结果不同
-
-(已在release版本中根据区域匹配，已修复)比如很多英文歌曲会变成假名从而无法搜索到。
-
-## 请注意
-
-为了适配android亦或者是web 插件仅作向服务器发送请求的作用
-
-Server仓库在[TransLyric_Server](https://github.com/j1ans/TransLyric_Server)
+歌词来源接口参考 [163MusicLyrics](https://github.com/jitwxs/163MusicLyrics)。

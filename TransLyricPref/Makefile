@@ -1,5 +1,6 @@
-TARGET := iphone:clang:16.5:14.0
-THEOS_PACKAGE_SCHEME=roothide
+TARGET ?= iphone:clang:16.5:14.0
+THEOS_PACKAGE_SCHEME ?= roothide
+ARCHS = arm64 arm64e
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = TransLyricPref

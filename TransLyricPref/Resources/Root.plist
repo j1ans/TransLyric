@@ -9,6 +9,8 @@
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>TransLyric 设置</string>
+			<key>footerText</key>
+			<string>译文在前时使用双行显示。插件会比较两个来源的原文，匹配度相同时使用此处的优先顺序。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -17,6 +19,8 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.akeboshi.translyricpref</string>
+			<key>PostNotification</key>
+			<string>com.akeboshi.translyricpref.changed</string>
 			<key>key</key>
 			<string>EnabledTweak</string>
 			<key>label</key>
@@ -29,6 +33,8 @@
 			<string>bg</string>
 			<key>defaults</key>
 			<string>com.akeboshi.translyricpref</string>
+			<key>PostNotification</key>
+			<string>com.akeboshi.translyricpref.changed</string>
 			<key>key</key>
 			<string>TransLyricShow</string>
 			<key>label</key>
@@ -48,6 +54,58 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>original</string>
+			<key>defaults</key>
+			<string>com.akeboshi.translyricpref</string>
+			<key>PostNotification</key>
+			<string>com.akeboshi.translyricpref.changed</string>
+			<key>key</key>
+			<string>TransLyricOrder</string>
+			<key>label</key>
+			<string>歌词顺序</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>validTitles</key>
+			<array>
+				<string>原文在前</string>
+				<string>译文在前</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>original</string>
+				<string>translation</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>netease</string>
+			<key>defaults</key>
+			<string>com.akeboshi.translyricpref</string>
+			<key>PostNotification</key>
+			<string>com.akeboshi.translyricpref.changed</string>
+			<key>key</key>
+			<string>TransLyricSource</string>
+			<key>label</key>
+			<string>歌词来源优先顺序</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>validTitles</key>
+			<array>
+				<string>网易云音乐 → QQ 音乐</string>
+				<string>QQ 音乐 → 网易云音乐</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>netease</string>
+				<string>qq</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>解除录屏Apple Music录音限制</string>
@@ -56,9 +114,11 @@
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
-			<true/>
+			<false/>
 			<key>defaults</key>
 			<string>com.akeboshi.translyricpref</string>
+			<key>PostNotification</key>
+			<string>com.akeboshi.translyricpref.changed</string>
 			<key>key</key>
 			<string>EnabledRecord</string>
 			<key>label</key>

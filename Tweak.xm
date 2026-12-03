@@ -1,233 +1,256 @@
-#import <UIKit/UIKit.h>
-#import <MediaPlayer/MediaPlayer.h>
-#import <Foundation/Foundation.h>
-#import <objc/runtime.h>
-#import <objc/message.h>
-#import <dlfcn.h>
 #import <AVFoundation/AVPlayer.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <StoreKit/StoreKit.h>
+#import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <os/log.h>
+#import <notify.h>
+#if defined(TL_ROOT_HIDE)
 #include <roothide.h>
+#elif defined(TL_ROOTLESS)
+#include <rootless.h>
+#endif
+#import "TLProviders.h"
 
-@interface MPModelLyrics : NSObject
-- (void)setTTML:(NSString *)ttml;
+@interface MPStoreLyricsRequest : NSObject
+- (id)song;
 @end
 
-@interface TTMLParser : NSObject <NSXMLParserDelegate>
-@property (nonatomic, strong) NSString *xmlLang;
+@interface MSVLyricsTTMLParser : NSObject
+- (void)setInputStream:(NSInputStream *)stream;
 @end
 
+static NSString *const TLPrefDomain = @"com.akeboshi.translyricpref";
+static NSCache<NSString *, NSDictionary *> *TLTrackMetadata;
+static NSCache<NSArray *, NSString *> *TLRenderedLyrics;
+static NSOperationQueue *TLWorkQueue;
+static char TLOriginalDataKey;
+static NSString *TLDeviceStorefront;
+static int TLRecordingEnabled;
 
-static BOOL enabled;
-static BOOL enabledrecord;
-static BOOL ShouldSkipTTML;
-static NSString *displayMode;
-
-NSString *GlobalArtistName;
-NSString *GlobalSongTitle;
-
-@implementation TTMLParser
-
-- (void)parseTTML:(NSString *)ttmlString {
-    NSData *data = [ttmlString dataUsingEncoding:NSUTF8StringEncoding];
-    NSXMLParser *parser = [[NSXMLParser alloc] initWithData:data];
-    parser.delegate = self;
-    [parser parse];
+static NSDictionary *TLPreferences(void) {
+    NSString *path = @"/var/mobile/Library/Preferences/com.akeboshi.translyricpref.plist";
+    NSDictionary *file = nil;
+#if defined(TL_ROOT_HIDE)
+    const char *jbPath = jbroot(path.fileSystemRepresentation);
+    if (jbPath) file = [NSDictionary dictionaryWithContentsOfFile:@(jbPath)];
+#elif defined(TL_ROOTLESS)
+    file = [NSDictionary dictionaryWithContentsOfFile:ROOT_PATH_NS_VAR(path)];
+#endif
+    if (!file) file = [NSDictionary dictionaryWithContentsOfFile:path];
+    if (file) return file;
+    NSDictionary *domain = [NSUserDefaults.standardUserDefaults persistentDomainForName:TLPrefDomain];
+    if (domain.count) return domain;
+    NSMutableDictionary *settings = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"EnabledTweak", @"EnabledRecord", @"TransLyricShow", @"TransLyricOrder", @"TransLyricSource"]) {
+        id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)TLPrefDomain));
+        if (value) settings[key] = value;
+    }
+    return settings;
 }
 
-// 解析根节点开始
-- (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)elementName 
-  namespaceURI:(NSString *)namespaceURI 
- qualifiedName:(NSString *)qName 
-    attributes:(NSDictionary<NSString *, NSString *> *)attributeDict {
-    
-    if ([elementName isEqualToString:@"tt"]) {
-        self.xmlLang = attributeDict[@"xml:lang"];
-        NSLog(@"xml:lang = %@", self.xmlLang);
-        if([self.xmlLang isEqualToString:@"zh-Hant"]){
-            ShouldSkipTTML =  true;
-        }else if([self.xmlLang isEqualToString:@"zh-Hans"]){
-            ShouldSkipTTML =  true;
-        }else{
-            ShouldSkipTTML =  false;
-        }
+static BOOL TLFlag(NSDictionary *preferences, NSString *key, BOOL defaultValue) {
+    id value = preferences[key];
+    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : defaultValue;
+}
+
+static id TLObjectProperty(id object, NSString *key) {
+    SEL selector = NSSelectorFromString(key);
+    if (![object respondsToSelector:selector]) return nil;
+    @try {
+        return ((id (*)(id, SEL))objc_msgSend)(object, selector);
+    } @catch (NSException *exception) {
+        // MediaPlayer model objects may leave properties outside the request's property set unloaded.
+        return nil;
     }
 }
 
-@end
-
-// 声明函数指针类型
-typedef void (*MRMediaRemoteGetNowPlayingInfo_t)(dispatch_queue_t queue, void(^block)(CFDictionaryRef info));
-
-// 函数指针和符号地址
-MRMediaRemoteGetNowPlayingInfo_t MRMediaRemoteGetNowPlayingInfo;
-CFStringRef kMRMediaRemoteNowPlayingInfoTitle;
-CFStringRef kMRMediaRemoteNowPlayingInfoArtist;
-
-// 加载符号方法
-void loadMediaRemoteSymbols() {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        void *handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
-        if (handle) {
-            MRMediaRemoteGetNowPlayingInfo = (MRMediaRemoteGetNowPlayingInfo_t)dlsym(handle, "MRMediaRemoteGetNowPlayingInfo");
-            kMRMediaRemoteNowPlayingInfoTitle = *(CFStringRef *)dlsym(handle, "kMRMediaRemoteNowPlayingInfoTitle");
-            kMRMediaRemoteNowPlayingInfoArtist = *(CFStringRef *)dlsym(handle, "kMRMediaRemoteNowPlayingInfoArtist");
-            
-            if (!MRMediaRemoteGetNowPlayingInfo || !kMRMediaRemoteNowPlayingInfoTitle || !kMRMediaRemoteNowPlayingInfoArtist) {
-                NSLog(@"Failed to load MediaRemote symbols");
-            } else {
-                NSLog(@"MediaRemote symbols loaded successfully");
-            }
-        } else {
-            NSLog(@"Failed to load MediaRemote.framework");
+static NSNumber *TLScalarProperty(id object, NSString *key) {
+    SEL selector = NSSelectorFromString(key);
+    if (![object respondsToSelector:selector]) return nil;
+    const char *type = [[object methodSignatureForSelector:selector] methodReturnType];
+    @try {
+        if (type && !strcmp(type, @encode(double))) {
+            double value = ((double (*)(id, SEL))objc_msgSend)(object, selector);
+            return value > 0 && isfinite(value) ? @(value) : nil;
         }
+        if (type && (!strcmp(type, @encode(NSInteger)) || !strcmp(type, @encode(long long)))) {
+            long long value = ((long long (*)(id, SEL))objc_msgSend)(object, selector);
+            return value > 0 ? @(value) : nil;
+        }
+    } @catch (NSException *exception) {
+        return nil;
+    }
+    return nil;
+}
+
+static NSNumber *TLCatalogID(id model) {
+    id identifiers = TLObjectProperty(model, @"identifiers");
+    for (NSString *key in @[@"storeAdamID", @"subscriptionAdamID", @"purchasedAdamID"]) {
+        NSNumber *identifier = TLScalarProperty(identifiers, key);
+        if (identifier) return identifier;
+    }
+    return nil;
+}
+
+static NSDictionary *TLMetadataForSong(id song) {
+    id artist = TLObjectProperty(song, @"artist");
+    id album = TLObjectProperty(song, @"album");
+    NSNumber *duration = TLScalarProperty(song, @"duration");
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    [result setValue:TLCatalogID(song) forKey:@"trackId"];
+    @synchronized (TLTrackMetadata) { [result setValue:TLDeviceStorefront forKey:@"storefront"]; }
+    [result setValue:TLCatalogID(album) forKey:@"collectionId"];
+    [result setValue:TLString(TLObjectProperty(song, @"title")) forKey:@"trackName"];
+    [result setValue:TLString(TLObjectProperty(artist, @"name")) forKey:@"artistName"];
+    [result setValue:TLString(TLObjectProperty(album, @"title")) forKey:@"collectionName"];
+    [result setValue:TLScalarProperty(song, @"trackNumber") forKey:@"trackNumber"];
+    [result setValue:TLScalarProperty(song, @"discNumber") forKey:@"discNumber"];
+    if (duration) result[@"trackTimeMillis"] = @(llround(duration.doubleValue * 1000));
+    return result;
+}
+
+static NSDictionary *TLNowPlayingMetadata(void) {
+    NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    @synchronized (TLTrackMetadata) { [result setValue:TLDeviceStorefront forKey:@"storefront"]; }
+    [result setValue:TLString(info[MPMediaItemPropertyTitle]) forKey:@"trackName"];
+    [result setValue:TLString(info[MPMediaItemPropertyArtist]) forKey:@"artistName"];
+    [result setValue:TLString(info[MPMediaItemPropertyAlbumTitle]) forKey:@"collectionName"];
+    [result setValue:info[MPNowPlayingInfoPropertyExternalContentIdentifier] forKey:@"trackId"];
+    [result setValue:info[MPMediaItemPropertyAlbumTrackNumber] forKey:@"trackNumber"];
+    [result setValue:info[MPMediaItemPropertyDiscNumber] forKey:@"discNumber"];
+    NSNumber *duration = info[MPMediaItemPropertyPlaybackDuration];
+    if ([duration isKindOfClass:NSNumber.class]) result[@"trackTimeMillis"] = @(llround(duration.doubleValue * 1000));
+    return result;
+}
+
+%hook MPStoreLyricsRequest
+
+- (id)newOperationWithResponseHandler:(void (^)(id, NSError *))handler {
+    if (!handler) return %orig;
+    NSDictionary *requestMetadata = TLMetadataForSong(self.song);
+    return %orig(^(id response, NSError *error) {
+        if (response && !error) {
+            id lyrics = TLObjectProperty(response, @"lyrics");
+            NSString *ttml = TLString(TLObjectProperty(lyrics ?: response, @"TTML"));
+            if (ttml.length && ttml.length <= 1000000) {
+                NSMutableDictionary *metadata = [requestMetadata mutableCopy];
+                [metadata addEntriesFromDictionary:TLMetadataForSong(response)];
+                if (metadata[@"trackId"] || metadata[@"trackName"]) [TLTrackMetadata setObject:[metadata copy] forKey:ttml];
+            }
+        }
+        handler(response, error);
     });
 }
 
-// Base64 编码
-NSString *base64Encode(NSString *input) {
-    NSData *data = [input dataUsingEncoding:NSUTF8StringEncoding];
-    return [data base64EncodedStringWithOptions:0];
+%end
+
+%hook MSVLyricsTTMLParser
+
+- (id)initWithTTMLData:(NSData *)data {
+    id parser = %orig;
+    if (parser && data.length && data.length <= 1000000) {
+        objc_setAssociatedObject(parser, &TLOriginalDataKey, data, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    return parser;
 }
 
-// Hook 歌词处理逻辑
-%hook MPModelLyrics
-- (void)setTTML:(NSString *)ttml {
+- (void)parseWithCompletion:(void (^)(id, NSError *))completion {
+    NSDictionary *preferences = TLPreferences();
+    NSData *data = objc_getAssociatedObject(self, &TLOriginalDataKey);
+    if (!TLFlag(preferences, @"EnabledTweak", YES) || !completion || !data.length || data.length > 1000000) {
+        %orig;
+        return;
+    }
+    NSString *ttml = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!ttml.length) {
+        %orig;
+        return;
+    }
 
-TTMLParser *parser = [TTMLParser new];
-[parser parseTTML:ttml];
-if(ShouldSkipTTML){
-    NSLog(@"find need skip ttml,skipping");
-    %orig;
-}else{
+    NSDictionary *metadata = [TLTrackMetadata objectForKey:ttml];
+    if (!metadata.count) metadata = TLNowPlayingMetadata();
+    if (!metadata[@"trackName"] && !metadata[@"trackId"] &&
+        [ttml rangeOfString:@"translation" options:NSCaseInsensitiveSearch].location == NSNotFound) {
+        %orig;
+        return;
+    }
+    NSArray *key = @[ttml, metadata, preferences];
+    NSString *cached = [TLRenderedLyrics objectForKey:key];
+    if (cached) {
+        NSData *updated = [cached dataUsingEncoding:NSUTF8StringEncoding];
+        self.inputStream = [NSInputStream inputStreamWithData:updated];
+        %orig;
+        return;
+    }
 
-if(enabled){
-
-    __block NSString *resultTTML = ttml;
-
-    if (MRMediaRemoteGetNowPlayingInfo) {
-        // 添加 50ms 延迟等待播放信息更新
-        usleep(50000);
-        
-        dispatch_semaphore_t infoSemaphore = dispatch_semaphore_create(0);
-        
-        // 获取播放信息
-        MRMediaRemoteGetNowPlayingInfo(dispatch_get_main_queue(), ^(CFDictionaryRef info) {
-            if (info) {
-                NSDictionary *infoDict = (__bridge NSDictionary *)info;
-                NSString *artist = [infoDict objectForKey:(__bridge NSString *)kMRMediaRemoteNowPlayingInfoArtist];
-                NSString *title = [infoDict objectForKey:(__bridge NSString *)kMRMediaRemoteNowPlayingInfoTitle];
-                
-                if (artist) {
-                    GlobalArtistName = [artist copy];
-                    NSLog(@"[MRMediaRemoteGetNowPlayingInfo]GlobalArtistName -> %@", GlobalArtistName);
-                }
-                if (title) {
-                    GlobalSongTitle = [title copy];
-                    NSLog(@"[MRMediaRemoteGetNowPlayingInfo]GlobalSongTitle -> %@", GlobalSongTitle);
-                }
-            } else {
-                NSLog(@"No Now Playing Info");
+    // Music already uses this asynchronous parser. Deliver its normal callback after local matching.
+    if (TLWorkQueue.operationCount >= 4) {
+        %orig;
+        return;
+    }
+    MSVLyricsTTMLParser *parser = self;
+    void (^callback)(id, NSError *) = [completion copy];
+    [TLWorkQueue addOperationWithBlock:^{
+        NSString *rendered = TLTranslateLyrics(ttml, metadata, preferences);
+        if (rendered) [TLRenderedLyrics setObject:rendered forKey:key];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSData *updated = [rendered dataUsingEncoding:NSUTF8StringEncoding];
+            if (updated && [TLPreferences() isEqualToDictionary:preferences]) {
+                parser.inputStream = [NSInputStream inputStreamWithData:updated];
             }
-            dispatch_semaphore_signal(infoSemaphore);
+            %orig(callback);
         });
-        
-        // 等待获取信息完成
-        dispatch_semaphore_wait(infoSemaphore, DISPATCH_TIME_FOREVER);
-    }
+    }];
+}
 
-   if (ttml) {
-        NSString *base64ttml = base64Encode(ttml);
-        NSString *base64GlobalArtistName = base64Encode(GlobalArtistName ? GlobalArtistName : @"");
-        NSString *base64GlobalSongTitle = base64Encode(GlobalSongTitle ? GlobalSongTitle : @"");
-        //NSLog(@"Hooked TTML Lyrics");
-        NSURL *url = [NSURL URLWithString:@"https://shsh.iakb.org/lyric.php"];
-        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-        [request setHTTPMethod:@"POST"];
-        
-        NSMutableData *body = [NSMutableData data];
-        NSString *boundary = @"----WebKitFormBoundary7MA4YWxkTrZu0gW";
-        [request setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
-        if([displayMode isEqualToString:@"bg"]){
-        [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"disabled_bg\"\r\n\r\n%@\r\n", @"0"] dataUsingEncoding:NSUTF8StringEncoding]];    
-        }else if([displayMode isEqualToString:@"line"]){
-        [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"disabled_bg\"\r\n\r\n%@\r\n", @"1"] dataUsingEncoding:NSUTF8StringEncoding]];    
+%end
+
+%hook AVPlayer
+
+- (BOOL)isMuted {
+    return __atomic_load_n(&TLRecordingEnabled, __ATOMIC_RELAXED) ? NO : %orig;
+}
+
+- (void)setMuted:(BOOL)muted {
+    %orig(__atomic_load_n(&TLRecordingEnabled, __ATOMIC_RELAXED) ? NO : muted);
+}
+
+%end
+
+%ctor {
+    TLTrackMetadata = [NSCache new];
+    TLTrackMetadata.countLimit = 24;
+    TLRenderedLyrics = [NSCache new];
+    TLRenderedLyrics.countLimit = 24;
+    TLWorkQueue = [NSOperationQueue new];
+    TLWorkQueue.maxConcurrentOperationCount = 3;
+    TLWorkQueue.qualityOfService = NSQualityOfServiceUserInitiated;
+    __atomic_store_n(&TLRecordingEnabled, TLFlag(TLPreferences(), @"EnabledRecord", NO), __ATOMIC_RELAXED);
+    int token;
+    notify_register_dispatch("com.akeboshi.translyricpref.changed", &token, dispatch_get_main_queue(), ^(int unused) {
+        CFPreferencesAppSynchronize((__bridge CFStringRef)TLPrefDomain);
+        __atomic_store_n(&TLRecordingEnabled, TLFlag(TLPreferences(), @"EnabledRecord", NO), __ATOMIC_RELAXED);
+    });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // StoreKit exposes a three-letter region. The catalog lookup uses a two-letter storefront.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSString *region = SKPaymentQueue.defaultQueue.storefront.countryCode;
+#pragma clang diagnostic pop
+        if (!region.length) return;
+        NSDictionary *regions = @{
+            @"USA": @"us", @"JPN": @"jp", @"KOR": @"kr", @"CHN": @"cn", @"TWN": @"tw",
+            @"HKG": @"hk", @"SGP": @"sg", @"GBR": @"gb", @"AUS": @"au", @"CAN": @"ca",
+            @"IDN": @"id", @"IND": @"in", @"MYS": @"my", @"THA": @"th", @"VNM": @"vn",
+            @"DEU": @"de", @"FRA": @"fr", @"ITA": @"it", @"ESP": @"es", @"BRA": @"br",
+            @"MEX": @"mx", @"NLD": @"nl", @"PHL": @"ph", @"NZL": @"nz", @"SWE": @"se"
+        };
+        @synchronized (TLTrackMetadata) {
+            TLDeviceStorefront = region.length == 2 ? region.lowercaseString : regions[region.uppercaseString];
         }
-        [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"artist\"\r\n\r\n%@\r\n", base64GlobalArtistName] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"title\"\r\n\r\n%@\r\n", base64GlobalSongTitle] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-        [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"ttml\"\r\n\r\n%@\r\n", base64ttml] dataUsingEncoding:NSUTF8StringEncoding]];
-
-        [body appendData:[[NSString stringWithFormat:@"--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-        [request setHTTPBody:body];
-        
-        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
-        
-        NSURLSession *session = [NSURLSession sharedSession];
-        NSURLSessionDataTask *task = [session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (error) {
-                NSLog(@"Request failed: %@", error.localizedDescription);
-            } else {
-                NSString *responseString = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-                NSLog(@"Server Response: %@", responseString);
-                resultTTML = responseString;
-            }
-            dispatch_semaphore_signal(semaphore);
-        }];
-        
-        [task resume];
-        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
-
-
-        
-
-        
-    } else {
-        NSLog(@"TTML content is nil");
-    }
-
-    if ([resultTTML isEqualToString:@"false"]) {
-        %orig;
-    } else {
-        %orig(resultTTML);
-    }
-  }else{
-    %orig;
-  }
-}
-}
-%end
-
-%hook AVPlayer 
--(BOOL)isMuted {
-    if(enabledrecord){
-        return FALSE;
-    }else{
-        return %orig;
-    }
-	
-}
-
--(void)setMuted:(BOOL)arg1 {
-    if(enabledrecord){
-        %orig(FALSE);
-    }else{
-        %orig;
-    }
-	
-}
-%end
-
-
-%ctor { //初始化
-    NSString* pref_path = [NSString stringWithCString:jbroot("/var/mobile/Library/Preferences/com.akeboshi.translyricpref.plist") encoding:NSUTF8StringEncoding];
-    NSDictionary *const prefs = [NSDictionary dictionaryWithContentsOfFile:pref_path];
-    enabled = [[prefs objectForKey:@"EnabledTweak"] boolValue];
-    enabledrecord = [[prefs objectForKey:@"EnabledRecord"] boolValue];
-    displayMode = [prefs objectForKey:@"TransLyricShow"];
-    loadMediaRemoteSymbols();
-
+    });
+    os_log_info(OS_LOG_DEFAULT, "TransLyric loaded");
 }
