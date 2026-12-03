@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the two TransLyric package variants to the flat APT repository."""
+"""Publish the TransLyric package variants to the flat APT repository."""
 
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -19,8 +19,8 @@ import tempfile
 
 
 PACKAGE = "com.akeboshi.translyrics"
-ARCHITECTURES = {"iphoneos-arm64", "iphoneos-arm64e"}
-PACKAGE_NAME = re.compile(r"com\.akeboshi\.translyrics_[0-9][0-9A-Za-z.+:~-]*_iphoneos-arm64e?\.deb")
+ARCHITECTURES = {"iphoneos-arm", "iphoneos-arm64", "iphoneos-arm64e"}
+PACKAGE_NAME = re.compile(r"com\.akeboshi\.translyrics_[0-9][0-9A-Za-z.+:~-]*_iphoneos-arm(?:64e?)?\.deb")
 MAX_PACKAGE_SIZE = 10 * 1024 * 1024
 
 
@@ -31,7 +31,7 @@ def read_packages(directory):
         for member in archive:
             if (not member.isfile() or not PACKAGE_NAME.fullmatch(member.name)
                     or not 0 < member.size <= MAX_PACKAGE_SIZE or len(packages) >= len(ARCHITECTURES)):
-                raise ValueError("The upload must contain only the two TransLyric .deb files.")
+                raise ValueError("The upload must contain only the three TransLyric .deb files.")
             path = directory / member.name
             with archive.extractfile(member) as source, path.open("xb") as output:
                 shutil.copyfileobj(source, output)
@@ -45,7 +45,7 @@ def read_packages(directory):
             version = package_version
             packages[architecture] = path
     if packages.keys() != ARCHITECTURES:
-        raise ValueError("Both the rootless and RootHide packages are required.")
+        raise ValueError("The rootful, rootless, and RootHide packages are required.")
     return version, packages
 
 
@@ -117,7 +117,7 @@ def publish(repository, version, packages):
         next_link = Path(working) / "current"
         next_link.symlink_to(published.name)
         next_link.replace(current)
-    print(f"Published {version} for rootless and RootHide.")
+    print(f"Published {version} for rootful, rootless, and RootHide.")
 
 
 def main():

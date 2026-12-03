@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: Build RootHide and rootless packages
+    name: Build rootful, rootless, and RootHide packages
     runs-on: macos-15
     timeout-minutes: 25
     env:
@@ -48,16 +48,16 @@ jobs:
             -o "$RUNNER_TEMP/lyric-tests"
           "$RUNNER_TEMP/lyric-tests"
 
-      - name: Build both Debian packages
+      - name: Build all Debian packages
         run: |
           base_version=$(sed -n 's/^Version: //p' control)
           test -n "$base_version"
           version="$base_version+git.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-          for scheme in rootless roothide; do
+          for scheme in '' rootless roothide; do
             make clean THEOS_PACKAGE_SCHEME="$scheme"
             make package THEOS_PACKAGE_SCHEME="$scheme" FINALPACKAGE=1 PACKAGE_VERSION="$version"
           done
-          for arch in iphoneos-arm64 iphoneos-arm64e; do
+          for arch in iphoneos-arm iphoneos-arm64 iphoneos-arm64e; do
             package="packages/com.akeboshi.translyrics_${version}_$arch.deb"
             test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
             test "$(dpkg-deb -f "$package" Version)" = "$version"
@@ -106,5 +106,6 @@ jobs:
           curl --fail --silent --show-error --retry 3 --max-time 20 https://repo.xpwn.cn/Release -o "$release"
           curl --fail --silent --show-error --retry 3 --max-time 20 https://repo.xpwn.cn/Packages -o "$index"
           grep -Fx 'Components: main' "$release"
+          grep -Fx 'Architecture: iphoneos-arm' "$index"
           grep -Fx 'Architecture: iphoneos-arm64' "$index"
           grep -Fx 'Architecture: iphoneos-arm64e' "$index"

@@ -6,7 +6,7 @@ TransLyric 是用于 Apple Music 的歌词翻译插件。插件直接查询网�
 
 支持的系统版本为 **iOS 13.0 至 17.3.1**。请选用与设备越狱环境对应的构建。
 
-在 Sileo 或 Zebra 中添加 [rick's repo](https://repo.xpwn.cn/) 以安装或更新 TransLyric。提交推送到 `main` 后，GitHub Actions 会构建并更新 RootHide 和 rootless 软件包。
+在越狱包管理器中添加 [rick's repo](https://repo.xpwn.cn/) 以安装或更新 TransLyric。提交推送到 `main` 后，GitHub Actions 会构建并更新 rootful、rootless 和 RootHide 软件包。
 
 ## 演示
 
@@ -28,6 +28,6 @@ TransLyric 是用于 Apple Music 的歌词翻译插件。插件直接查询网�
 
 需要 Xcode、iPhoneOS 16.5 SDK、Theos 和 `ldid`。默认用 [RootHide Theos](https://github.com/roothide/theos) 打包。Dopamine rootless 设备可通过 `make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1` 打包。
 
-iOS 13 使用 rootful 构建（`THEOS_PACKAGE_SCHEME=`）。iOS 13 的 arm64e 设备还需要使用 [Xcode 11.7 工具链](https://theos.dev/docs/arm64e-deployment) 和对应的 iOS SDK，并将部署目标设为 13.0。
+使用 `make package THEOS_PACKAGE_SCHEME= FINALPACKAGE=1` 构建 rootful 软件包。自动发布的 rootful 软件包包含 iOS 13.0 起的 arm64 和 iOS 14.0 起的 arm64e。iOS 13 的 arm64e 设备需使用 [Xcode 11.7 工具链](https://theos.dev/docs/arm64e-deployment) 和对应的 iOS SDK 单独构建，并将部署目标设为 13.0。
 
 歌词来源接口参考 [163MusicLyrics](https://github.com/jitwxs/163MusicLyrics)。
